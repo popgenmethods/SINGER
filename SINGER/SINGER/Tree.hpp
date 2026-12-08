@@ -16,12 +16,136 @@
 #include "Branch.hpp"
 #include "Recombination.hpp"
 
+struct SmallChildren {
+    Node_ptr c[3] = {nullptr, nullptr, nullptr};
+    int count = 0;
+
+    inline void insert(Node_ptr n) {
+        for (int i = 0; i < count; i++) {
+            if (c[i] == n) return;
+        }
+        c[count++] = n;
+    }
+
+    inline void erase(Node_ptr n) {
+        for (int i = 0; i < count; i++) {
+            if (c[i] == n) {
+                c[i] = c[--count];
+                c[count] = nullptr;
+                return;
+            }
+        }
+    }
+
+    inline int size() const { return count; }
+};
+
+struct FlatParentMap {
+    vector<pair<Node_ptr, Node_ptr>> data;
+
+    using iterator = vector<pair<Node_ptr, Node_ptr>>::iterator;
+    using const_iterator = vector<pair<Node_ptr, Node_ptr>>::const_iterator;
+    using reverse_iterator = vector<pair<Node_ptr, Node_ptr>>::reverse_iterator;
+
+    inline iterator begin() { return data.begin(); }
+    inline iterator end() { return data.end(); }
+    inline const_iterator begin() const { return data.begin(); }
+    inline const_iterator end() const { return data.end(); }
+    inline reverse_iterator rbegin() { return data.rbegin(); }
+    inline reverse_iterator rend() { return data.rend(); }
+    inline size_t size() const { return data.size(); }
+    inline bool empty() const { return data.empty(); }
+    inline void clear() { data.clear(); }
+
+    inline iterator lower_bound_key(Node_ptr k) {
+        compare_node cmp;
+        return std::lower_bound(data.begin(), data.end(), k,
+            [&cmp](const pair<Node_ptr, Node_ptr> &el, Node_ptr key) {
+                return cmp(el.first, key);
+            });
+    }
+
+    inline iterator find(Node_ptr k) {
+        auto it = lower_bound_key(k);
+        if (it != data.end() && it->first == k) return it;
+        return data.end();
+    }
+
+    inline size_t count(Node_ptr k) {
+        return find(k) != data.end() ? 1 : 0;
+    }
+
+    inline Node_ptr &operator[](Node_ptr k) {
+        auto it = lower_bound_key(k);
+        if (it != data.end() && it->first == k) return it->second;
+        it = data.emplace(it, k, nullptr);
+        return it->second;
+    }
+
+    inline size_t erase(Node_ptr k) {
+        auto it = find(k);
+        if (it != data.end()) {
+            data.erase(it);
+            return 1;
+        }
+        return 0;
+    }
+
+    inline iterator erase(iterator it) {
+        return data.erase(it);
+    }
+};
+
+struct FlatChildrenMap {
+    vector<pair<Node_ptr, SmallChildren>> data;
+
+    using iterator = vector<pair<Node_ptr, SmallChildren>>::iterator;
+
+    inline iterator begin() { return data.begin(); }
+    inline iterator end() { return data.end(); }
+    inline size_t size() const { return data.size(); }
+    inline void clear() { data.clear(); }
+
+    inline iterator lower_bound_key(Node_ptr k) {
+        return std::lower_bound(data.begin(), data.end(), k,
+            [](const pair<Node_ptr, SmallChildren> &el, Node_ptr key) {
+                return el.first < key;
+            });
+    }
+
+    inline iterator find(Node_ptr k) {
+        auto it = lower_bound_key(k);
+        if (it != data.end() && it->first == k) return it;
+        return data.end();
+    }
+
+    inline SmallChildren &operator[](Node_ptr k) {
+        auto it = lower_bound_key(k);
+        if (it != data.end() && it->first == k) return it->second;
+        it = data.emplace(it, k, SmallChildren{});
+        return it->second;
+    }
+
+    inline iterator erase(iterator it) {
+        return data.erase(it);
+    }
+
+    inline size_t erase(Node_ptr k) {
+        auto it = find(k);
+        if (it != data.end()) {
+            data.erase(it);
+            return 1;
+        }
+        return 0;
+    }
+};
+
 class Tree {
 
 public:
     
-    map<Node_ptr, Node_ptr, compare_node> parents = {};
-    unordered_map<Node_ptr, unordered_set<Node_ptr>> children = {};
+    FlatParentMap parents = {};
+    FlatChildrenMap children = {};
     
     Tree();
     

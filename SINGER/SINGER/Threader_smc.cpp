@@ -15,6 +15,13 @@ Threader_smc::Threader_smc(double c, double q) {
 Threader_smc::~Threader_smc() {
 }
 
+void Threader_smc::reset() {
+    bsp.reset();
+    tsp.reset();
+    new_joining_branches.clear();
+    added_branches.clear();
+}
+
 void Threader_smc::thread(ARG &a, Node_ptr n) {
     cout << "Iteration: " << a.sample_nodes.size() << endl;
     cut_time = 0;
@@ -184,22 +191,33 @@ void Threader_smc::run_BSP(ARG &a) {
             query_node = query_it->second.lower_node;
             query_it++;
         }
+        mutations.clear();
+        while (*mut_it < a.coordinates[i + 1]) {
+            mutations.push_back(*mut_it);
+            mut_it++;
+        }
         if (a.coordinates[i] == recomb_it->first) {
             Recombination &r = recomb_it->second;
             recomb_it++;
             bsp.transfer(r);
+            if (!mutations.empty()) {
+                bsp.mut_emit_vec(a.thetas[i], a.coordinates[i + 1] - a.coordinates[i], mutations, query_node);
+            } else {
+                bsp.null_emit(a.thetas[i], query_node);
+            }
         } else if (a.coordinates[i] != start) {
-            bsp.forward(a.rhos[i - 1]);
-        }
-        mut_set = {};
-        while (*mut_it < a.coordinates[i + 1]) {
-            mut_set.insert(*mut_it);
-            mut_it++;
-        }
-        if (mut_set.size() > 0) {
-            bsp.mut_emit(a.thetas[i], a.coordinates[i + 1] - a.coordinates[i], mut_set, query_node);
+            if (!mutations.empty()) {
+                bsp.forward(a.rhos[i - 1]);
+                bsp.mut_emit_vec(a.thetas[i], a.coordinates[i + 1] - a.coordinates[i], mutations, query_node);
+            } else {
+                bsp.forward_and_null_emit(a.rhos[i - 1], a.thetas[i], query_node);
+            }
         } else {
-            bsp.null_emit(a.thetas[i], query_node);
+            if (!mutations.empty()) {
+                bsp.mut_emit_vec(a.thetas[i], a.coordinates[i + 1] - a.coordinates[i], mutations, query_node);
+            } else {
+                bsp.null_emit(a.thetas[i], query_node);
+            }
         }
     }
     if (bsp.check_points.count(end) > 0) {
@@ -280,27 +298,43 @@ void Threader_smc::run_TSP(ARG &a) {
             next_branch = join_it->second;
             join_it++;
         }
-        if (a.coordinates[i] == recomb_it->first) {
-            Recombination &r = recomb_it->second;
-            recomb_it++;
-            tsp.transfer(r, prev_branch, next_branch);
-            prev_branch = next_branch;
-        } else if (prev_branch != next_branch) {
-            tsp.recombine(prev_branch, next_branch);
-            prev_branch = next_branch;
-        } else if (a.coordinates[i] != start) {
-            double rho = a.rhos[i];
-            tsp.forward(rho);
-        }
         mut_set.clear();
         while (*mut_it < a.coordinates[i+1]) {
             mut_set.insert(*mut_it);
             mut_it++;
         }
-        if (mut_set.size() > 0) {
-            tsp.mut_emit(a.thetas[i], a.coordinates[i+1] - a.coordinates[i], mut_set, query_node);
+        if (a.coordinates[i] == recomb_it->first) {
+            Recombination &r = recomb_it->second;
+            recomb_it++;
+            tsp.transfer(r, prev_branch, next_branch);
+            prev_branch = next_branch;
+            if (!mut_set.empty()) {
+                tsp.mut_emit(a.thetas[i], a.coordinates[i+1] - a.coordinates[i], mut_set, query_node);
+            } else {
+                tsp.null_emit(a.thetas[i], query_node);
+            }
+        } else if (prev_branch != next_branch) {
+            tsp.recombine(prev_branch, next_branch);
+            prev_branch = next_branch;
+            if (!mut_set.empty()) {
+                tsp.mut_emit(a.thetas[i], a.coordinates[i+1] - a.coordinates[i], mut_set, query_node);
+            } else {
+                tsp.null_emit(a.thetas[i], query_node);
+            }
+        } else if (a.coordinates[i] != start) {
+            double rho = a.rhos[i];
+            if (!mut_set.empty()) {
+                tsp.forward(rho);
+                tsp.mut_emit(a.thetas[i], a.coordinates[i+1] - a.coordinates[i], mut_set, query_node);
+            } else {
+                tsp.forward_and_null_emit(rho, a.thetas[i], query_node);
+            }
         } else {
-            tsp.null_emit(a.thetas[i], query_node);
+            if (!mut_set.empty()) {
+                tsp.mut_emit(a.thetas[i], a.coordinates[i+1] - a.coordinates[i], mut_set, query_node);
+            } else {
+                tsp.null_emit(a.thetas[i], query_node);
+            }
         }
     }
     if (tsp.check_points.count(end) > 0) {

@@ -158,7 +158,7 @@ def compute_Ne(vcf_prefix, start, end, m):
     Ne = diversity/4/m
     return Ne 
 
-def run_rate_singer(Ne, m, r, start, end, vcf_prefix, output_prefix, num_iters, thin, polar, ploidy, seed):
+def run_rate_singer(Ne, m, r, start, end, vcf_prefix, output_prefix, num_iters, thin, polar, ploidy, seed, skip_burnin=0):
     attempts = 0
     max_attempts = 100
     random.seed(seed)
@@ -167,8 +167,9 @@ def run_rate_singer(Ne, m, r, start, end, vcf_prefix, output_prefix, num_iters, 
     script_dir = os.path.dirname(os.path.realpath(__file__))
     singer_executable = os.path.join(script_dir, "singer")
 
-    start_cmd = f"{singer_executable} -Ne {Ne} -m {m} -r {r} -input {vcf_prefix} -output {output_prefix} -start {start} -end {end} -polar {polar} -n {num_iters} -thin {thin} -ploidy {ploidy}"
-    debug_cmd = f"{singer_executable} -Ne {Ne} -m {m} -r {r} -input {vcf_prefix} -output {output_prefix} -start {start} -end {end} -polar {polar} -n {num_iters} -thin {thin} -debug -ploidy {ploidy}"
+    burnin_flag = f" -skip_burnin {skip_burnin}" if skip_burnin > 0 else ""
+    start_cmd = f"{singer_executable} -Ne {Ne} -m {m} -r {r} -input {vcf_prefix} -output {output_prefix} -start {start} -end {end} -polar {polar} -n {num_iters} -thin {thin} -ploidy {ploidy}{burnin_flag}"
+    debug_cmd = f"{singer_executable} -Ne {Ne} -m {m} -r {r} -input {vcf_prefix} -output {output_prefix} -start {start} -end {end} -polar {polar} -n {num_iters} -thin {thin} -debug -ploidy {ploidy}{burnin_flag}"
 
     seeded_start_cmd = start_cmd + f" -seed {seed}"
     print(seeded_start_cmd)
@@ -282,6 +283,7 @@ def main():
     parser.add_argument('-resume', action='store_true', help='Resume MCMC with this flag.')
     parser.add_argument('-ploidy', type=int, default=2, help="Ploidy of the vcf file (1 or 2). Default: 2.")
     parser.add_argument('-seed', type=int, default=42, help='Random seed for reproducibility. Default: 42.')
+    parser.add_argument('-skip_burnin', type=int, default=0, help='Skip writing output and checks for the first K samples. Default: 0.')
 
     if len(sys.argv) == 1:
         parser.print_help(sys.stderr)
@@ -299,7 +301,7 @@ def main():
         if (args.resume):
             resume_rate_singer(args.Ne, args.m, args.m*args.ratio, args.start, args.end, args.vcf, args.output, args.n, args.thin, args.polar, args.seed)
         else:
-            run_rate_singer(args.Ne, args.m, args.m*args.ratio, args.start, args.end, args.vcf, args.output, args.n, args.thin, args.polar, args.ploidy, args.seed) 
+            run_rate_singer(args.Ne, args.m, args.m*args.ratio, args.start, args.end, args.vcf, args.output, args.n, args.thin, args.polar, args.ploidy, args.seed, args.skip_burnin) 
     return 
 
     if args.mut_map and not args.m:

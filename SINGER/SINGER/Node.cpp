@@ -6,6 +6,7 @@
 //
 
 #include "Node.hpp"
+#include <deque>
 
 Node::Node(double t) {
     time = t;
@@ -17,27 +18,39 @@ void Node::set_index(int index) {
 
 void Node::add_mutation(double pos) {
     mutation_sites[pos] = 1;
+    vec_valid = false;
 }
- 
-double Node::get_state(double pos) {
-    move_iterator(pos);
-    if (it->first == pos) {
-        return it->second;
-    } else {
-        return 0;
+
+void Node::rebuild_vec() {
+    mut_vec.clear();
+    mut_vec.reserve(mutation_sites.size());
+    mut_vec.push_back(-1.0);
+    for (const auto &kv : mutation_sites) {
+        if (kv.second != 0.0) {
+            mut_vec.push_back(kv.first);
+        }
     }
-    return 0;
+    mut_vec.push_back((double)INT_MAX);
+    mut_idx = 0;
+    vec_valid = true;
 }
 
 void Node::write_state(double pos, double s) {
     if (s == 0) {
-        mutation_sites.erase(pos);
-        if (it->first == pos) {
-            it = mutation_sites.begin();
+        auto erased = mutation_sites.erase(pos);
+        if (erased > 0) {
+            vec_valid = false;
+            if (it->first == pos) {
+                it = mutation_sites.begin();
+            }
         }
         return;
     } else if (s == 1) {
-        mutation_sites[pos] = s;
+        auto &val = mutation_sites[pos];
+        if (val != s) {
+            val = s;
+            vec_valid = false;
+        }
     }
     return;
 }
@@ -54,38 +67,48 @@ void Node::read_mutation(string filename) {
     }
 }
 
-shared_ptr<Node> new_node(double t) {
-    return make_shared<Node>(t);
+Node_ptr new_node(double t) {
+    static deque<Node> node_arena;
+    node_arena.emplace_back(t);
+    return &node_arena.back();
 }
 
 void Node::move_iterator(double m) {
     if (it->first == m) {
         return;
     }
-    double next_pos = next(it)->first;
-    double prev_pos = prev(it)->first;
     if (it->first < m) {
-        if (next_pos == m) {
-            ++it;
-            return;
-        } else if (next_pos > m) {
+        auto nxt = next(it);
+        if (nxt->first > m) {
             return;
         }
-    } else if (it->first > m and prev_pos <= m) {
-        --it;
-        return;
-    }
-    if (abs(it->first - m) < 20) {
-        while (it != mutation_sites.begin() and it->first > m) {
-            --it;
+        if (nxt->first == m) {
+            it = nxt;
+            return;
         }
-        while (next(it) != mutation_sites.end() and next(it)->first <= m) {
-            ++it;
+        if (m - it->first < 20.0) {
+            it = nxt;
+            while (next(it) != mutation_sites.end() and next(it)->first <= m) {
+                ++it;
+            }
+            return;
         }
     } else {
-        it = mutation_sites.upper_bound(m);
-        --it;
+        auto prv = prev(it);
+        if (prv->first <= m) {
+            it = prv;
+            return;
+        }
+        if (it->first - m < 20.0) {
+            it = prv;
+            while (it != mutation_sites.begin() and it->first > m) {
+                --it;
+            }
+            return;
+        }
     }
+    it = mutation_sites.upper_bound(m);
+    --it;
     assert(it->first <= m and next(it)->first > m);
 }
 
@@ -134,7 +157,9 @@ void Node::read_mutation(string filename) {
     }
 }
 
-shared_ptr<Node> new_node(double t) {
-    return make_shared<Node>(t);
+Node_ptr new_node(double t) {
+    static deque<Node> node_arena;
+    node_arena.emplace_back(t);
+    return &node_arena.back();
 }
 */

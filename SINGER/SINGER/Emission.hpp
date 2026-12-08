@@ -16,9 +16,9 @@ class Emission {
     
 public:
     
-    virtual double null_emit(Branch &branch, double time, double theta, Node_ptr node) = 0;
-    virtual double mut_emit(Branch &branch, double time, double theta, double bin_size, set<double> &mut_set, Node_ptr node) = 0;
-    virtual double emit(Branch &branch, double time, double theta, double bin_size, vector<double> &emissions, Node_ptr node) = 0;
+    virtual double null_emit(const Branch &branch, double time, double theta, const Node_ptr &node) = 0;
+    virtual double mut_emit(const Branch &branch, double time, double theta, double bin_size, const set<double> &mut_set, const Node_ptr &node) = 0;
+    virtual double emit(const Branch &branch, double time, double theta, double bin_size, const vector<double> &emissions, const Node_ptr &node) = 0;
 };
 
 #endif /* Emission_hpp */

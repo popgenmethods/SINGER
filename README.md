@@ -13,9 +13,31 @@ If you want to compile the source files, then C++17 and cmake are required. Othe
 
 The analysis on the inferred ARGs will be performed using [tskit](https://tskit.dev/tskit/docs/stable/introduction.html), and you can find the installation instructions using the link. **Note that now we support the compability with tskit version 1.0 onward, which requires python 3.10 and above (from version 0.1.9).** 
 
+## Performance Optimizations (This Fork)
+
+This fork includes a series of C++ data-structure, memory-layout, and math optimizations that speed up `singer` by **~1.9×–2.2×** while producing **bit-for-bit identical (`BYTE-EXACT`)** outputs to upstream `0.1.9-beta`. See [CHANGELOG.md](CHANGELOG.md) for full details and benchmarks.
+
+Key highlights:
+- Arena-allocated raw `Node*` (eliminating `shared_ptr<Node>` atomic refcounting), flat sorted `Tree` maps (`FlatParentMap` / `FlatChildrenMap`), and pooled `Interval` storage.
+- Contiguous flat `forward_probs` buffers, fused `forward_and_null_emit` passes, and reused `Threader_smc` buffers across MCMC rethreads.
+- Fast `Node::get_state` via flat sorted `mut_vec` cursor, hoisted emission queries, fused `prob_and_median`, and cached `TSP::psmc_cdf` exponentials.
+- New optional `-skip_burnin <K>` flag on `singer` and `singer_master` to skip writing and checking discarded burn-in samples without altering the MCMC chain.
+
 ## Installations
 
-The easiser way is to directory go to the folder `releases/` and download one of the versions which work for your working platform (Linux/MacOS_Intel/MacOS_M1). After downloading, you can decompress it using:
+### Compiling from source (Recommended for this fork)
+To get the optimized binary (recommended on Linux and macOS with a C++17 compiler):
+
+```bash
+cd SINGER/SINGER
+g++ -std=c++17 -O3 -DNDEBUG -march=native -ffp-contract=off -flto=auto *.cpp -o singer
+chmod +x singer singer_master convert_to_tskit
+```
+
+*(Note: `-ffp-contract=off` disables hardware FMA contraction so floating-point rounding stays bit-for-bit identical to upstream `0.1.9-beta`. For portable binaries across CPUs, omit `-march=native`.)*
+
+### Pre-compiled upstream binaries
+The upstream pre-compiled binaries are still available in the `releases/` folder (Linux/MacOS_Intel/MacOS_M1). After downloading, you can decompress them using:
 
 ```
 tar -xvzf file_name
@@ -60,6 +82,7 @@ The optional flags include:
 |**-n**|optional|the number of posterior samples, default at 100|
 |**-thin**|optional|the number of MCMC iterations between adjacent samples, default at 20|
 |**-polar**|optional|the probability of correct polarization, default at 0.5 for unpolarized data, please use 0.99 for polarized data|
+|**-skip_burnin**|optional|skip writing output files and diagnostic checks for the first `K` MCMC samples (default `0`); preserves the exact MCMC trajectory|
 
 The output files will be:
 

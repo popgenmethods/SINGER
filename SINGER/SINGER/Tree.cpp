@@ -23,11 +23,13 @@ double Tree::length() {
 void Tree::delete_branch(const Branch &b) {
     assert(b.upper_node != nullptr and b.lower_node != nullptr);
     parents.erase(b.lower_node);
-    unordered_set<Node_ptr> &children_nodes = children[b.upper_node];
-    if (children_nodes.size() == 1) {
-        children.erase(b.upper_node);
-    } else {
-        children_nodes.erase(b.lower_node);  
+    auto it = children.find(b.upper_node);
+    if (it != children.end()) {
+        if (it->second.size() == 1) {
+            children.erase(it);
+        } else {
+            it->second.erase(b.lower_node);
+        }
     }
 }
 
@@ -50,11 +52,13 @@ void Tree::internal_delete_branch(const Branch &b, double cut_time) {
         return;
     }
     parents.erase(b.lower_node);
-    unordered_set<Node_ptr> &children_nodes = children[b.upper_node];
-    if (children_nodes.size() == 1) {
-        children.erase(b.upper_node);
-    } else {
-        children_nodes.erase(b.lower_node);
+    auto it = children.find(b.upper_node);
+    if (it != children.end()) {
+        if (it->second.size() == 1) {
+            children.erase(it);
+        } else {
+            it->second.erase(b.lower_node);
+        }
     }
 }
 
@@ -132,15 +136,11 @@ Node_ptr Tree::find_sibling(Node_ptr n) {
 
 Node_ptr Tree::find_sibling(Node_ptr n) {
     Node_ptr p = parents[n];
-    unordered_set<Node_ptr> &candidates = children[p];
-    Node_ptr c;
-    auto c_it = candidates.begin();
-    if (*c_it != n) {
-        c = *c_it;
-    } else {
-        c = *(next(c_it));
+    const SmallChildren &candidates = children[p];
+    if (candidates.c[0] != n) {
+        return candidates.c[0];
     }
-    return c;
+    return candidates.c[1];
 }
 
 Branch Tree::find_joining_branch(Branch removed_branch) {

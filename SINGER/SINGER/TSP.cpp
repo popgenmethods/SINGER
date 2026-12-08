@@ -13,12 +13,8 @@ TSP::TSP() {
 }
 
 TSP::~TSP() {
-    for (auto &x : state_spaces) {
-        for (Interval *interval : x.second) {
-            delete interval;
-        }
-    }
-    vector<vector<double>>().swap(forward_probs);
+    vector<double>().swap(fp_data);
+    vector<size_t>().swap(fp_offsets);
     map<Interval *, Interval *>().swap(source_interval);
     map<int, vector<Interval *>>().swap(state_spaces);
 }
@@ -36,15 +32,42 @@ void TSP::set_check_points(set<double> &p) {
 }
 
 void TSP::reserve_memory(int length) {
-    forward_probs.reserve(length);
+    fp_offsets.reserve(length + 1);
+    if (fp_data.size() < (size_t)length * 16) {
+        fp_data.resize((size_t)length * 16);
+    }
+    fp_size = 0;
     rhos.reserve(length);
+}
+
+void TSP::reset() {
+    cut_time = 0;
+    lower_bound = 0;
+    curr_index = 0;
+    curr_branch = Branch();
+    prev_rho = -1;
+    prev_theta = -1;
+    prev_node = nullptr;
+    dim = 0;
+    sample_index = -1;
+    fp_size = 0;
+    fp_offsets.clear();
+    rhos.clear();
+    thetas.clear();
+    curr_intervals.clear();
+    temp.clear();
+    interval_pool.clear();
+    source_interval.clear();
+    check_points.clear();
+    state_spaces.clear();
+    state_spaces[INT_MAX] = {};
 }
 
 void TSP::start(Branch &branch, double t) {
     cut_time = t;
     curr_index = 0;
     curr_branch = branch;
-    lower_bound = max(cut_time, branch.lower_node->time);
+    set_lower_bound(max(cut_time, branch.lower_node->time));
     generate_intervals(branch, branch.lower_node->time, branch.upper_node->time);
     set_dimensions();
     compute_factors();
@@ -52,7 +75,10 @@ void TSP::start(Branch &branch, double t) {
         temp[i] = exp(-curr_intervals[i]->lb) - exp(-curr_intervals[i]->ub);
     }
     state_spaces[0] = curr_intervals;
-    forward_probs.emplace_back(temp);
+    {
+        double *row = alloc_fp_row((int)temp.size());
+        memcpy(row, temp.data(), temp.size() * sizeof(double));
+    }
     temp.clear();
 }
 
@@ -64,7 +90,7 @@ void TSP::transfer(Recombination &r, Branch &prev_branch, Branch &next_branch) {
     sanity_check(r);
     curr_index += 1;
     curr_branch = next_branch;
-    lower_bound = max(cut_time, next_branch.lower_node->time);
+    set_lower_bound(max(cut_time, next_branch.lower_node->time));
     if (prev_branch == r.source_branch and next_branch == r.merging_branch) {
         set_interval_constraint(r);
     } else if (prev_branch == r.target_branch and next_branch == r.recombined_branch) {
@@ -98,7 +124,10 @@ void TSP::transfer(Recombination &r, Branch &prev_branch, Branch &next_branch) {
         generate_intervals(next_branch, lb, ub);
     }
     state_spaces[curr_index] = curr_intervals;
-    forward_probs.emplace_back(temp);
+    {
+        double *row = alloc_fp_row((int)temp.size());
+        memcpy(row, temp.data(), temp.size() * sizeof(double));
+    }
     temp.clear();
     set_dimensions();
     compute_factors();
@@ -114,28 +143,33 @@ void TSP::recombine(Branch &prev_branch, Branch &next_branch) {
     prev_node = nullptr;
     curr_branch = next_branch;
     curr_index += 1;
-    lower_bound = max(cut_time, next_branch.lower_node->time);
+    set_lower_bound(max(cut_time, next_branch.lower_node->time));
     generate_intervals(next_branch, next_branch.lower_node->time, next_branch.upper_node->time);
-    forward_probs.emplace_back(temp);
+    {
+        double *row = alloc_fp_row((int)temp.size());
+        memcpy(row, temp.data(), temp.size() * sizeof(double));
+    }
     state_spaces[curr_index] = curr_intervals;
     set_dimensions();
     compute_factors();
     double new_prob;
     double base;
+    const double *prev_p = fp_data.data() + fp_offsets[curr_index - 1];
+    double *cur_p = fp_data.data() + fp_offsets[curr_index];
     for (int i = 0; i < prev_intervals.size(); i++) {
         base = recomb_prob(prev_intervals[i]->time, curr_intervals.front()->lb, curr_intervals.back()->ub);
         for (int j = 0; j < curr_intervals.size(); j++) {
             if (base == 0) {
                 new_prob = 1;
             } else {
-                new_prob = recomb_prob(prev_intervals[i]->time, curr_intervals[j]->lb, curr_intervals[j]->ub)*forward_probs[curr_index-1][i]/base;
+                new_prob = recomb_prob(prev_intervals[i]->time, curr_intervals[j]->lb, curr_intervals[j]->ub)*prev_p[i]/base;
             }
             assert(new_prob >= 0);
-            forward_probs[curr_index][j] += new_prob + epsilon;
+            cur_p[j] += new_prob + epsilon;
         }
     }
-    for (int i = 0; i < forward_probs[curr_index].size(); i++) {
-        assert(forward_probs[curr_index][i] >= 0);
+    for (int i = 0; i < dim; i++) {
+        assert(cur_p[i] >= 0);
     }
     temp.clear();
 }
@@ -188,55 +222,115 @@ double TSP::recomb_cdf(double s, double t) {
 
 void TSP::forward(double rho) {
     rhos.emplace_back(rho);
-    compute_diagonals(rho);
-    compute_lower_diagonals(rho);
-    compute_upper_diagonals(rho);
+    if (rho != prev_rho) {
+        compute_diagonals(rho);
+        compute_lower_diagonals(rho);
+        compute_upper_diagonals(rho);
+    }
     compute_lower_sums();
     compute_upper_sums();
     curr_index += 1;
     prev_rho = rho;
-    forward_probs.emplace_back(lower_sums);
+    size_t prev_off = fp_offsets[curr_index - 1];
+    double *cur_p = alloc_fp_row(dim);
+    const double *prev_p = fp_data.data() + prev_off;
+    const double *ls = lower_sums.data();
+    const double *us = upper_sums.data();
+    const double *dg = diagonals.data();
+    const double *ld = lower_diagonals.data();
+    const uint8_t *np = is_non_point.data();
     for (int i = 0; i < dim; i++) {
-        assert(forward_probs[curr_index][i] >= 0);
-        forward_probs[curr_index][i] += diagonals[i]*forward_probs[curr_index-1][i] + lower_diagonals[i]*upper_sums[i];
-        if (curr_intervals[i]->lb != curr_intervals[i]->ub or forward_probs[curr_index][i] > 0) {
-            forward_probs[curr_index][i] = max(epsilon, forward_probs[curr_index][i]);
+        double v = ls[i] + (dg[i]*prev_p[i] + ld[i]*us[i]);
+        if (np[i] or v > 0) {
+            v = max(epsilon, v);
+        }
+        cur_p[i] = v;
+    }
+}
+
+void TSP::forward_and_null_emit(double rho, double theta, const Node_ptr &query_node) {
+    rhos.emplace_back(rho);
+    if (rho != prev_rho) {
+        compute_diagonals(rho);
+        compute_lower_diagonals(rho);
+        compute_upper_diagonals(rho);
+        prev_rho = rho;
+    }
+    if (theta != prev_theta or query_node != prev_node) {
+        compute_null_emit_probs(theta, query_node);
+        prev_theta = theta;
+        prev_node = query_node;
+    }
+    compute_lower_sums();
+    compute_upper_sums();
+    curr_index += 1;
+    size_t prev_off = fp_offsets[curr_index - 1];
+    double *cur_p = alloc_fp_row(dim);
+    const double *prev_p = fp_data.data() + prev_off;
+    const double *ls = lower_sums.data();
+    const double *us = upper_sums.data();
+    const double *dg = diagonals.data();
+    const double *ld = lower_diagonals.data();
+    const double *nep = null_emit_probs.data();
+    const uint8_t *np = is_non_point.data();
+    double ws = 0.0;
+    for (int i = 0; i < dim; i++) {
+        double v = ls[i] + (dg[i]*prev_p[i] + ld[i]*us[i]);
+        if (np[i] or v > 0) {
+            v = max(epsilon, v);
+        }
+        v *= nep[i];
+        ws += v;
+        cur_p[i] = v;
+    }
+    if (ws > 0) {
+        for (int i = 0; i < dim; i++) {
+            cur_p[i] /= ws;
+        }
+    } else {
+        double inv_d = 1.0/dim;
+        for (int i = 0; i < dim; i++) {
+            cur_p[i] = inv_d;
         }
     }
 }
 
-void TSP::null_emit(double theta, Node_ptr query_node) {
+void TSP::null_emit(double theta, const Node_ptr &query_node) {
     compute_null_emit_probs(theta, query_node);
     prev_theta = theta;
     prev_node = query_node;
     double ws = 0;
-    assert(dim == forward_probs[curr_index].size());
+    double *cur_p = fp_data.data() + fp_offsets[curr_index];
+    const double *nep = null_emit_probs.data();
     for (int i = 0; i < dim; i++) {
-        assert(forward_probs[curr_index][i] >= 0);
-        forward_probs[curr_index][i] *= null_emit_probs[i];
-        ws += forward_probs[curr_index][i];
+        assert(cur_p[i] >= 0);
+        cur_p[i] *= nep[i];
+        ws += cur_p[i];
     }
     if (ws > 0) {
         for (int i = 0; i < dim; i++) {
-            forward_probs[curr_index][i] /= ws;
+            cur_p[i] /= ws;
         }
     } else {
+        double inv_d = 1.0/dim;
         for (int i = 0; i < dim; i++) {
-            forward_probs[curr_index][i] = 1.0/forward_probs[curr_index].size();
+            cur_p[i] = inv_d;
         }
     }
 }
 
-void TSP::mut_emit(double theta, double bin_size, set<double> &mut_set, Node_ptr query_node) {
+void TSP::mut_emit(double theta, double bin_size, const set<double> &mut_set, const Node_ptr &query_node) {
     compute_mut_emit_probs(theta, bin_size, mut_set, query_node);
     double ws = 0;
+    double *cur_p = fp_data.data() + fp_offsets[curr_index];
+    const double *mep = mut_emit_probs.data();
     for (int i = 0; i < dim; i++) {
-        forward_probs[curr_index][i] *= mut_emit_probs[i];
-        ws += forward_probs[curr_index][i];
+        cur_p[i] *= mep[i];
+        ws += cur_p[i];
     }
     assert(ws > 0);
     for (int i = 0; i < dim; i++) {
-        forward_probs[curr_index][i] /= ws;
+        cur_p[i] /= ws;
     }
 }
 
@@ -300,6 +394,9 @@ double TSP::recomb_prob(double s, double t1, double t2) {
 }
 
 double TSP::psmc_cdf(double rho, double s, double t) {
+    if (t == cut_time and t == lower_bound) {
+        return 0;
+    }
     double l;
     double pre_factor;
     if (t <= s) {
@@ -313,16 +410,29 @@ double TSP::psmc_cdf(double rho, double s, double t) {
         pre_factor = (1 - exp(-rho*l))/l;
     }
     double integral;
-    double cdf;
-    if (t == cut_time and t == lower_bound) {
-        return 0;
-    } else if (t <= s) {
-        integral = 2*t + exp(-t)*(exp(cut_time) + exp(lower_bound)) - cut_time - lower_bound - 2;
+    if (t <= s) {
+        integral = 2*t + exp(-t)*exp_cut_plus_lb - cut_time - lower_bound - 2;
+    } else if (isinf(t)) {
+        integral = 2*s - cut_time - lower_bound;
     } else {
         integral = 2*s + exp(cut_time - t) + exp(lower_bound - t) - 2*exp(s-t) - cut_time - lower_bound;
     }
-    cdf = pre_factor*integral;
-    return cdf;
+    return pre_factor*integral;
+}
+
+double TSP::psmc_cdf_gt(double rho, double s, double t, double exp_neg_rho_ls) {
+    if (t == cut_time and t == lower_bound) {
+        return 0;
+    }
+    double l = 2*s - lower_bound - cut_time;
+    double pre_factor = (l == 0) ? rho : (1 - exp_neg_rho_ls)/l;
+    double integral;
+    if (isinf(t)) {
+        integral = 2*s - cut_time - lower_bound;
+    } else {
+        integral = 2*s + exp(cut_time - t) + exp(lower_bound - t) - 2*exp(s-t) - cut_time - lower_bound;
+    }
+    return pre_factor*integral;
 }
 
 double TSP::standard_recomb_cdf(double rho, double s, double t) {
@@ -366,7 +476,8 @@ void TSP::generate_intervals(Branch &next_branch, double lb, double ub) {
             return;
         }
         else {
-            new_interval = new Interval(next_branch, lb, ub, curr_index);
+            interval_pool.emplace_back(next_branch, lb, ub, curr_index);
+            new_interval = &interval_pool.back();
             new_interval->fill_time();
             curr_intervals.emplace_back(new_interval);
             temp.emplace_back(0);
@@ -379,7 +490,8 @@ void TSP::generate_intervals(Branch &next_branch, double lb, double ub) {
     for (int i = 0; i < points.size() - 1; i++) {
         l = points[i];
         u = points[i+1];
-        new_interval = new Interval(next_branch, l, u, curr_index);
+        interval_pool.emplace_back(next_branch, l, u, curr_index);
+        new_interval = &interval_pool.back();
         new_interval->fill_time();
         curr_intervals.emplace_back(new_interval);
         temp.emplace_back(0);
@@ -390,7 +502,8 @@ void TSP::transfer_intervals(Recombination &r, Branch &prev_branch, Branch &next
     double lb;
     double ub;
     double p;
-    vector<Interval *> prev_intervals = get_state_space(curr_index - 1);
+    vector<Interval *> &prev_intervals = get_state_space(curr_index - 1);
+    const double *prev_p = fp_data.data() + fp_offsets[curr_index - 1];
     Interval *interval = nullptr;
     Interval *new_interval = nullptr;
     for (int i = 0; i < prev_intervals.size(); i++) {
@@ -411,15 +524,15 @@ void TSP::transfer_intervals(Recombination &r, Branch &prev_branch, Branch &next
         }
         if (ub >= lb) {
             double w = get_prop(lb, ub, interval->lb, interval->ub);
-            if (w > 0 and forward_probs[curr_index - 1][i] > 0) {
-                p = max(epsilon, w*forward_probs[curr_index-1][i]);
+            if (w > 0 and prev_p[i] > 0) {
+                p = max(epsilon, w*prev_p[i]);
             } else {
                 p = 0;
             }
             assert(!isnan(p));
-            new_interval = new Interval(next_branch, lb, ub, curr_index);
+            interval_pool.emplace_back(next_branch, lb, ub, curr_index);
+            new_interval = &interval_pool.back();
             new_interval->fill_time();
-            new_interval->node = interval->node;
             new_interval->node = interval->node;
             source_interval[new_interval] = interval;
             curr_intervals.emplace_back(new_interval);
@@ -430,14 +543,19 @@ void TSP::transfer_intervals(Recombination &r, Branch &prev_branch, Branch &next
 
 void TSP::set_dimensions() {
     dim = (int) curr_intervals.size();
-    diagonals.resize(dim); diagonals.assign(dim, 0);
-    lower_diagonals.resize(dim); lower_diagonals.assign(dim, 0);
-    upper_diagonals.resize(dim); upper_diagonals.assign(dim, 0);
-    lower_sums.resize(dim); lower_sums.assign(dim, 0);
-    upper_sums.resize(dim); upper_sums.assign(dim, 0);
-    null_emit_probs.resize(dim); null_emit_probs.assign(dim, 0);
-    mut_emit_probs.resize(dim); mut_emit_probs.assign(dim, 0);
-    factors.resize(dim); factors.assign(dim, 0);
+    diagonals.assign(dim, 0);
+    bases.assign(dim, 0);
+    lower_diagonals.assign(dim, 0);
+    upper_diagonals.assign(dim, 0);
+    lower_sums.assign(dim, 0);
+    upper_sums.assign(dim, 0);
+    null_emit_probs.assign(dim, 0);
+    mut_emit_probs.assign(dim, 0);
+    factors.assign(dim, 0);
+    is_non_point.resize(dim);
+    for (int i = 0; i < dim; i++) {
+        is_non_point[i] = (curr_intervals[i]->lb != curr_intervals[i]->ub) ? 1 : 0;
+    }
 }
 
 double TSP::random() {
@@ -457,7 +575,7 @@ double TSP::get_prop(double lb1, double ub1, double lb2, double ub2) {
     return p;
 }
 
-void TSP::compute_null_emit_probs(double theta, Node_ptr query_node) {
+void TSP::compute_null_emit_probs(double theta, const Node_ptr &query_node) {
     if (theta == prev_theta and query_node == prev_node) {
         return;
     }
@@ -466,7 +584,7 @@ void TSP::compute_null_emit_probs(double theta, Node_ptr query_node) {
     }
 }
 
-void TSP::compute_mut_emit_probs(double theta, double bin_size, set<double> &mut_set, Node_ptr query_node) {
+void TSP::compute_mut_emit_probs(double theta, double bin_size, const set<double> &mut_set, const Node_ptr &query_node) {
     compute_emissions(mut_set, curr_branch, query_node);
     for (int i = 0; i < dim; i++) {
         mut_emit_probs[i] = eh->emit(curr_branch, curr_intervals[i]->time, theta, bin_size, emissions, query_node);
@@ -490,9 +608,22 @@ void TSP::compute_diagonals(double rho) {
         curr_interval = curr_intervals[i];
         t = curr_interval->time;
         stay_prob = non_recomb_prob(rho, t);
-        full_jump_prob = psmc_prob(rho, t, lb, ub);
+        if (lb == ub) {
+            full_jump_prob = 0;
+        } else {
+            double uq = (ub > t) ? psmc_cdf_gt(rho, t, ub, stay_prob) : psmc_cdf(rho, t, ub);
+            double lq = psmc_cdf(rho, t, lb);
+            full_jump_prob = max(uq - lq, epsilon);
+        }
         base = stay_prob + full_jump_prob;
-        jump_prob = psmc_prob(rho, t, curr_interval->lb, curr_interval->ub);
+        bases[i] = base;
+        if (curr_interval->lb == curr_interval->ub) {
+            jump_prob = 0;
+        } else {
+            double uq = (curr_interval->ub > t) ? psmc_cdf_gt(rho, t, curr_interval->ub, stay_prob) : psmc_cdf(rho, t, curr_interval->ub);
+            double lq = psmc_cdf(rho, t, curr_interval->lb);
+            jump_prob = max(uq - lq, epsilon);
+        }
         diag = stay_prob + jump_prob;
         diagonals[i] = diag/base;
         assert(!isnan(diagonals[i]));
@@ -504,14 +635,10 @@ void TSP::compute_lower_diagonals(double rho) {
         return;
     }
     double t;
-    double base;
     lower_diagonals[dim-1] = 0;
-    double lb = max(cut_time, curr_intervals.front()->lb);
-    double ub = curr_intervals.back()->ub;
     for (int i = 0; i < dim - 1; i++) {
         t = curr_intervals[i+1]->time;
-        base = psmc_prob(rho, t, lb, ub) + non_recomb_prob(rho, t);
-        lower_diagonals[i] = psmc_prob(rho, t, curr_intervals[i]->lb, curr_intervals[i]->ub)/base;
+        lower_diagonals[i] = psmc_prob(rho, t, curr_intervals[i]->lb, curr_intervals[i]->ub)/bases[i+1];
     }
 }
 
@@ -520,28 +647,35 @@ void TSP::compute_upper_diagonals(double rho) {
         return;
     }
     upper_diagonals[0] = 0;
-    double lb = max(cut_time, curr_intervals.front()->lb);
-    double ub = curr_intervals.back()->ub;
     double t;
-    double base;
     for (int i = 1; i < dim; i++) {
         t = curr_intervals[i-1]->time;
-        base = psmc_prob(rho, t, lb, ub) + non_recomb_prob(rho, t);
-        upper_diagonals[i] = psmc_prob(rho, t, curr_intervals[i]->lb, curr_intervals[i]->ub)/base;
+        upper_diagonals[i] = psmc_prob(rho, t, curr_intervals[i]->lb, curr_intervals[i]->ub)/bases[i-1];
         assert(!isnan(upper_diagonals[i]));
     }
 }
 
 void TSP::compute_lower_sums() {
     lower_sums[0] = 0;
+    const double *fp = fp_data.data() + fp_offsets[curr_index];
+    const double *ud = upper_diagonals.data();
+    const double *fc = factors.data();
+    double *ls = lower_sums.data();
     for (int i = 1; i < dim; i++) {
-        lower_sums[i] = upper_diagonals[i]*forward_probs[curr_index][i-1] + factors[i]*lower_sums[i-1];
-        assert(!isnan(lower_sums[i]));
+        ls[i] = ud[i]*fp[i-1] + fc[i]*ls[i-1];
+        assert(!isnan(ls[i]));
     }
 }
 
 void TSP::compute_upper_sums() {
-    partial_sum(forward_probs[curr_index].rbegin(), forward_probs[curr_index].rend()-1, upper_sums.rbegin()+1);
+    const double *fp = fp_data.data() + fp_offsets[curr_index];
+    double *us = upper_sums.data();
+    double acc = 0.0;
+    us[dim - 1] = 0.0;
+    for (int i = dim - 2; i >= 0; i--) {
+        acc += fp[i + 1];
+        us[i] = acc;
+    }
 }
 
 void TSP::compute_factors() {
@@ -559,7 +693,7 @@ void TSP::compute_factors() {
     }
 }
 
-void TSP::compute_emissions(set<double> &mut_set, Branch branch, Node_ptr node) {
+void TSP::compute_emissions(const set<double> &mut_set, const Branch &branch, const Node_ptr &node) {
     fill(emissions.begin(), emissions.end(), 0);
     double sl, su, s0, sm = 0;
     for (double x : mut_set) {
@@ -592,19 +726,15 @@ void TSP::compute_trace_back_probs(double rho, Interval *interval, vector<Interv
 }
 
 void TSP::sanity_check(Recombination &r) {
+    double *cur_p = fp_data.data() + fp_offsets[curr_index];
     for (int i = 0; i < curr_intervals.size(); i++) {
         if (curr_intervals[i]->lb == curr_intervals[i]->ub and curr_intervals[i]->lb == r.inserted_node->time and curr_intervals[i]->branch != r.target_branch) {
-            forward_probs[curr_index][i] = 0;
+            cur_p[i] = 0;
         }
-        /*
-        if (curr_intervals[i]->lb == curr_intervals[i]->ub and curr_intervals[i]->lb == r.inserted_node->time and curr_intervals[i]->node != r.deleted_node) {
-            forward_probs[curr_index][i] = 0;
-        }
-         */
     }
 }
 
-vector<Interval *> TSP::get_state_space(int x) {
+vector<Interval *> &TSP::get_state_space(int x) {
     auto state_it = state_spaces.upper_bound(x);
     state_it--;
     return state_it->second;
@@ -623,12 +753,13 @@ int TSP::get_prev_breakpoint(int x) {
 }
 
 Interval *TSP::sample_curr_interval(int x) {
-    vector<Interval *> intervals = get_state_space(x);
-    double ws = accumulate(forward_probs[x].begin(), forward_probs[x].end(), 0.0f);
+    vector<Interval *> &intervals = get_state_space(x);
+    const double *row = fp_data.data() + fp_offsets[x];
+    double ws = accumulate(row, row + intervals.size(), 0.0f);
     double q = random();
     double w = ws*q;
     for (int i = 0; i < intervals.size(); i++) {
-        w -= forward_probs[x][i];
+        w -= row[i];
         if (w <= 0) {
             sample_index = i;
             return intervals[i];
@@ -639,12 +770,12 @@ Interval *TSP::sample_curr_interval(int x) {
 }
 
 Interval *TSP::sample_prev_interval(Interval *interval, int x) {
-    vector<Interval *> intervals = get_state_space(x);
-    lower_bound = intervals.front()->lb;
+    vector<Interval *> &intervals = get_state_space(x);
+    set_lower_bound(intervals.front()->lb);
     double ws = 0;
     double rho = rhos[x];
     compute_trace_back_probs(rho, interval, intervals);
-    vector<double> &probs = forward_probs[x];
+    const double *probs = fp_data.data() + fp_offsets[x];
     for (int i = 0; i < intervals.size(); i++) {
         if (intervals[i] != interval) {
             ws += trace_back_probs[i]*probs[i];
@@ -655,7 +786,7 @@ Interval *TSP::sample_prev_interval(Interval *interval, int x) {
     assert(ws > 0);
     for (int i = 0; i < intervals.size(); i++) {
         if (intervals[i] != interval) {
-            w -= trace_back_probs[i]*forward_probs[x][i];
+            w -= trace_back_probs[i]*probs[i];
             if (w <= 0) {
                 sample_index = i;
                 return intervals[i];
@@ -669,7 +800,7 @@ Interval *TSP::sample_prev_interval(Interval *interval, int x) {
 Interval *TSP::sample_source_interval(Interval *interval, int x) {
     assert(source_interval.count(interval) > 0);
     Interval *sample_interval = source_interval[interval];
-    vector<Interval *> intervals = get_state_space(x);
+    vector<Interval *> &intervals = get_state_space(x);
     sample_index = get_interval_index(sample_interval, intervals);
     return sample_interval;
 }
@@ -678,19 +809,20 @@ Interval *TSP::sample_recomb_interval(Interval *interval, int x) {
     if (interval->lb == interval->ub) { // handles point mass case nicely
         return sample_curr_interval(x);
     }
-    vector<Interval *> intervals = get_state_space(x);
+    vector<Interval *> &intervals = get_state_space(x);
+    const double *row = fp_data.data() + fp_offsets[x];
     double ws = 0;
     Interval *prev_interval = nullptr;
     for (int i = 0; i < intervals.size(); i++) {
         prev_interval = intervals[i];
-        ws += recomb_prob(prev_interval->time, interval->lb, interval->ub)*forward_probs[x][i];
+        ws += recomb_prob(prev_interval->time, interval->lb, interval->ub)*row[i];
     }
     assert(ws > 0);
     double q = random();
     double w = ws*q;
     for (int i = 0; i< intervals.size(); i++) {
         prev_interval = intervals[i];
-        w -= recomb_prob(prev_interval->time, interval->lb, interval->ub)*forward_probs[x][i];
+        w -= recomb_prob(prev_interval->time, interval->lb, interval->ub)*row[i];
         if (w <= 0) {
             sample_index = i;
             return intervals[i];
@@ -708,17 +840,21 @@ int TSP::trace_back_helper(Interval *interval, int x) {
     double p = 1;
     double shrinkage;
     double rho;
-    vector<Interval *> intervals = get_state_space(x);
-    lower_bound = intervals.front()->lb;
-    trace_back_probs = vector<double>(intervals.size());
+    vector<Interval *> &intervals = get_state_space(x);
+    set_lower_bound(intervals.front()->lb);
+    trace_back_probs.resize(intervals.size());
+    int n_int = (int)intervals.size();
     while (p > q and x > y) {
         rho = rhos[x-1];
         compute_trace_back_probs(rho, interval, intervals);
         prev_rho = rho;
-        vector<double> &prev_probs = forward_probs[x - 1];
-        all_prob = inner_product(trace_back_probs.begin(), trace_back_probs.end(), prev_probs.begin(), 0.0);
+        const double *prev_probs = fp_data.data() + fp_offsets[x - 1];
+        all_prob = 0.0;
+        for (int i = 0; i < n_int; i++) {
+            all_prob += trace_back_probs[i] * prev_probs[i];
+        }
         assert(all_prob > 0);
-        non_recomb_prob = trace_back_probs[sample_index]*forward_probs[x - 1][sample_index];
+        non_recomb_prob = trace_back_probs[sample_index]*prev_probs[sample_index];
         shrinkage = non_recomb_prob/all_prob;
         assert(!isnan(shrinkage));
         p *= shrinkage;
@@ -727,17 +863,18 @@ int TSP::trace_back_helper(Interval *interval, int x) {
         }
         x -= 1;
     }
-    assert(forward_probs[y][sample_index] > 0);
+    assert(fp_data[fp_offsets[y] + sample_index] > 0);
     return y;
 }
 
 void TSP::set_interval_constraint(Recombination &r) {
-    vector<Interval *> intervals = get_state_space(curr_index - 1);
+    vector<Interval *> &intervals = get_state_space(curr_index - 1);
+    double *prev_p = fp_data.data() + fp_offsets[curr_index - 1];
     Interval *interval;
     for (int i = 0; i < intervals.size(); i++) {
         interval = intervals[i];
         if (interval->ub <= r.start_time) {
-            forward_probs[curr_index-1][i] = 0; // curr_index - 1 because the index has already moved forward
+            prev_p[i] = 0; // curr_index - 1 because the index has already moved forward
         } else {
             interval->lb = max(r.start_time, interval->lb);
             interval->fill_time();
@@ -748,14 +885,15 @@ void TSP::set_interval_constraint(Recombination &r) {
 void TSP::set_point_constraint(Recombination &r) {
     Interval *interval;
     Interval *point_interval = search_point_interval(r);
-    vector<Interval *> intervals = get_state_space(curr_index - 1);
+    vector<Interval *> &intervals = get_state_space(curr_index - 1);
+    double *prev_p = fp_data.data() + fp_offsets[curr_index - 1];
     for (int i = 0; i < intervals.size(); i++) {
         interval = intervals[i];
         if (interval == point_interval) {
-            forward_probs[curr_index-1][i] = 1; // curr_index - 1 because the index has already moved forward
+            prev_p[i] = 1; // curr_index - 1 because the index has already moved forward
             interval->node = r.inserted_node;
         } else {
-            forward_probs[curr_index-1][i] = 0;
+            prev_p[i] = 0;
         }
     }
 }

@@ -16,8 +16,8 @@ VERSION_DIR="$RELEASE_DIR/singer-$VERSION-beta-linux-x86_64"
 # Create version directory
 mkdir -p $VERSION_DIR
 
-# Compile the program with optimizations and debugging information
-g++ -std=c++17 -O3 -g *.cpp -o $VERSION_DIR/singer
+# Compile the program with release optimizations preserving IEEE-754 rounding
+g++ -std=c++17 -O3 -DNDEBUG -march=native -ffp-contract=off -flto=auto *.cpp -o $VERSION_DIR/singer
 
 # Compile the debug version of the program
 g++ -std=c++17 -g *.cpp -o $VERSION_DIR/singer_debug

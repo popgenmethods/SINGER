@@ -9,6 +9,8 @@
 #define TSP_hpp
 
 #include <stdio.h>
+#include <cstring>
+#include <deque>
 #include "random_utils.hpp"
 #include "Interval.hpp"
 #include "Emission.hpp"
@@ -19,6 +21,11 @@ public:
     
     double cut_time = 0;
     double lower_bound = 0;
+    double exp_cut_plus_lb = 2.0;
+    inline void set_lower_bound(double lb) {
+        lower_bound = lb;
+        exp_cut_plus_lb = exp(cut_time) + exp(lower_bound);
+    }
     double gap = 0;
     int min_num = 1;
     double epsilon = 1e-7;
@@ -38,6 +45,8 @@ public:
     
     void reserve_memory(int length);
     
+    void reset();
+    
     void start(Branch &branch, double t);
     
     void set_interval_constraint(Recombination &r);
@@ -52,9 +61,11 @@ public:
     
     void forward(double rho);
     
-    void null_emit(double theta, Node_ptr query_node);
+    void forward_and_null_emit(double rho, double theta, const Node_ptr &query_node);
     
-    void mut_emit(double theta, double bin_size, set<double> &mut_set, Node_ptr query_node);
+    void null_emit(double theta, const Node_ptr &query_node);
+    
+    void mut_emit(double theta, double bin_size, const set<double> &mut_set, const Node_ptr &query_node);
     
     map<double, Node_ptr > sample_joining_nodes(int start_index, vector<double> &coordinates);
     
@@ -62,7 +73,9 @@ public:
 
     int curr_index = 0;
     Branch curr_branch = Branch();
+    deque<Interval> interval_pool = {};
     vector<Interval *> curr_intervals = {};
+    vector<uint8_t> is_non_point = {};
     map<int, vector<Interval *>>  state_spaces = {{INT_MAX, {}}};
     map<Interval *, Interval *> source_interval = {};
     
@@ -72,6 +85,7 @@ public:
     vector<double> lower_sums = {};
     vector<double> upper_sums = {};
     vector<double> diagonals = {};
+    vector<double> bases = {};
     vector<double> factors = {};
     vector<double> lower_diagonals = {};
     vector<double> upper_diagonals = {};
@@ -86,7 +100,20 @@ public:
     vector<double> mut_emit_probs = {};
     int sample_index = -1;
     vector<double> trace_back_probs = {};
-    vector<vector<double>> forward_probs = {};
+    vector<double> fp_data = {};
+    vector<size_t> fp_offsets = {};
+    size_t fp_size = 0;
+
+    inline double *alloc_fp_row(int d) {
+        size_t off = fp_size;
+        fp_offsets.push_back(off);
+        fp_size = off + d;
+        if (fp_size > fp_data.size()) {
+            size_t new_cap = max(fp_size, fp_data.size() * 2);
+            fp_data.resize(new_cap);
+        }
+        return fp_data.data() + off;
+    }
     vector<double> emissions = vector<double>(4);
     
     double recomb_cdf(double s, double t);
@@ -98,6 +125,8 @@ public:
     double standard_recomb_cdf(double rho, double s, double t);
     
     double psmc_cdf(double rho, double s, double t);
+    
+    double psmc_cdf_gt(double rho, double s, double t, double exp_neg_rho_ls);
     
     double psmc_prob(double rho, double s, double t1, double t2);
     
@@ -111,9 +140,9 @@ public:
     
     void set_dimensions();
     
-    void compute_null_emit_probs(double theta, Node_ptr query_node);
+    void compute_null_emit_probs(double theta, const Node_ptr &query_node);
     
-    void compute_mut_emit_probs(double theta, double bin_size, set<double> &mut_set, Node_ptr query_node);
+    void compute_mut_emit_probs(double theta, double bin_size, const set<double> &mut_set, const Node_ptr &query_node);
     
     void compute_diagonals(double rho);
     
@@ -127,7 +156,7 @@ public:
     
     void compute_factors();
     
-    void compute_emissions(set<double> &mut_set, Branch branch, Node_ptr node);
+    void compute_emissions(const set<double> &mut_set, const Branch &branch, const Node_ptr &node);
     
     void compute_trace_back_probs(double rho, Interval *interval, vector<Interval *> &intervals);
     
@@ -137,7 +166,7 @@ public:
     
     void generate_intervals(Branch &next_branch, double lb, double ub);
     
-    vector<Interval *> get_state_space(int x);
+    vector<Interval *> &get_state_space(int x);
     
     int get_interval_index(Interval *interval, vector<Interval *> &intervals);
     
