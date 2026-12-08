@@ -9,6 +9,8 @@
 #define approx_BSP_hpp
 
 #include <stdio.h>
+#include <cstring>
+#include <deque>
 #include <fstream>
 #include "Tree.hpp"
 #include "Coalescent_calculator.hpp"
@@ -16,8 +18,9 @@
 #include "Interval.hpp"
 #include "Emission.hpp"
 #include "Binary_emission.hpp"
+#include "Polar_emission.hpp"
 
-using Interval_ptr = shared_ptr<Interval>;
+using ApproxIntervalPtr = Interval *;
 
 class approx_BSP {
     
@@ -42,9 +45,10 @@ public:
     
     // hmm states
     int curr_index = 0;
-    map<int, vector<Interval_ptr>>  state_spaces = {{INT_MAX, {}}};
-    vector<Interval_ptr> curr_intervals = {};
-    vector<Interval_ptr> temp_intervals = {};
+    deque<Interval> interval_pool = {};
+    map<int, vector<ApproxIntervalPtr>>  state_spaces = {{INT_MAX, {}}};
+    vector<ApproxIntervalPtr> curr_intervals = {};
+    vector<ApproxIntervalPtr> temp_intervals = {};
     map<int, vector<double>> times = {{INT_MAX, {}}};
     map<int, vector<double>> weights = {{INT_MAX, {}}};
     
@@ -52,8 +56,8 @@ public:
     shared_ptr<approx_coalescent_calculator> cc;
     
     // transfer at recombinations
-    map<Interval_info, vector<Interval_ptr>> transfer_intervals = {};
-    map<Interval_info, vector<double>> transfer_weights = {};
+    map<Interval_info, pair<vector<double>, vector<ApproxIntervalPtr>>> transfer_map = {};
+    vector<double> query_states = {};
     
     // cache:
     double prev_rho = -1;
@@ -67,13 +71,28 @@ public:
     vector<double> temp = {};
     vector<double> time_points = {};
     vector<double> raw_weights = {};
+    vector<uint8_t> is_full = {};
     vector<double> recomb_probs = {};
+    vector<double> one_minus_rp = {};
     vector<double> recomb_weights = {};
     vector<double> null_emit_probs = {};
     vector<double> mut_emit_probs = {};
     int sample_index = -1;
     vector<double> trace_back_probs = {};
-    vector<vector<double>> forward_probs = {};
+    vector<double> fp_data = {};
+    vector<size_t> fp_offsets = {};
+    size_t fp_size = 0;
+
+    inline double *alloc_fp_row(int d) {
+        size_t off = fp_size;
+        fp_offsets.push_back(off);
+        fp_size = off + d;
+        if (fp_size > fp_data.size()) {
+            size_t new_cap = max(fp_size, fp_data.size() * 2);
+            fp_data.resize(new_cap);
+        }
+        return fp_data.data() + off;
+    }
     
     // states after pruning:
     bool states_change = false;
@@ -84,6 +103,8 @@ public:
     ~approx_BSP();
     
     void reserve_memory(int length);
+    
+    void reset();
     
     void start(set<Branch> &branches, double t);
     
@@ -97,13 +118,17 @@ public:
     
     void forward(double rho); // forward pass when there is no recombination (without emission). Also update recomb_sums and weight_sums.
     
+    void forward_and_null_emit(double rho, double theta, const Node_ptr &query_node);
+    
     void transfer(Recombination &r); // forward pass when there is a recombination (without emission), and add a transition object. Also update active intervals, recomb_sums and weight_sums.
 
     double get_recomb_prob(double rho, double t);
     
-    void null_emit(double theta, Node_ptr query_node);
+    void null_emit(double theta, const Node_ptr &query_node);
     
-    void mut_emit(double theta, double bin_size, set<double> &mut_set, Node_ptr query_node);
+    void mut_emit(double theta, double bin_size, const set<double> &mut_set, const Node_ptr &query_node);
+    
+    void mut_emit_vec(double theta, double bin_size, const vector<double> &mut_vec, const Node_ptr &query_node);
     
     map<double, Branch> sample_joining_branches(int start_index, vector<double> &coordinates);
     
@@ -113,13 +138,13 @@ public:
     
     void compute_recomb_weights(double rho);
     
-    void compute_null_emit_prob(double theta, Node_ptr query_node);
+    void compute_null_emit_prob(double theta, const Node_ptr &query_node);
     
-    void compute_mut_emit_probs(double theta, double bin_size, set<double> &mut_set, Node_ptr query_node);
+    void compute_mut_emit_probs(double theta, double bin_size, const set<double> &mut_set, const Node_ptr &query_node);
     
-    void transfer_helper(Interval_info &next_interval, Interval_ptr &prev_interval, double w);
+    void transfer_helper(const Interval_info &next_interval, ApproxIntervalPtr prev_interval, double w);
     
-    void transfer_helper(Interval_info &next_interval);
+    void transfer_helper(const Interval_info &next_interval);
     
     void add_new_branches(Recombination &r);
     
@@ -143,23 +168,23 @@ public:
     
     int get_prev_breakpoint(int x);
     
-    vector<Interval_ptr> &get_state_space(int x);
+    vector<ApproxIntervalPtr> &get_state_space(int x);
     
     vector<double> &get_time_points(int x);
     
     vector<double> &get_raw_weights(int x);
     
-    int get_interval_index(Interval_ptr interval, vector<Interval_ptr> &intervals);
+    int get_interval_index(ApproxIntervalPtr interval, vector<ApproxIntervalPtr> &intervals);
     
     void simplify(map<double, Branch> &joining_branches);
     
-    Interval_ptr sample_curr_interval(int x);
+    ApproxIntervalPtr sample_curr_interval(int x);
     
-    Interval_ptr sample_prev_interval(int x);
+    ApproxIntervalPtr sample_prev_interval(int x);
     
-    Interval_ptr sample_source_interval(Interval_ptr interval, int x);
+    ApproxIntervalPtr sample_source_interval(ApproxIntervalPtr interval, int x);
     
-    int trace_back_helper(Interval_ptr interval, int x);
+    int trace_back_helper(ApproxIntervalPtr interval, int x);
     
     double avg_num_states();
     

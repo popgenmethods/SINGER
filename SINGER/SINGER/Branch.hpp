@@ -11,8 +11,6 @@
 #include <stdio.h>
 #include "Node.hpp"
 
-using Node_ptr = shared_ptr<Node>;
-
 class Branch {
     
 public:
@@ -33,11 +31,35 @@ public:
     
     double length();
     
-    bool operator<(const Branch &other) const;
+    inline bool operator<(const Branch &other) const {
+        if (upper_node != other.upper_node) {
+            if (upper_node->time != other.upper_node->time) {
+                return upper_node->time < other.upper_node->time;
+            }
+            if (upper_node->index != other.upper_node->index) {
+                return upper_node->index < other.upper_node->index;
+            }
+            return upper_node < other.upper_node;
+        }
+        if (lower_node != other.lower_node) {
+            if (lower_node->time != other.lower_node->time) {
+                return lower_node->time < other.lower_node->time;
+            }
+            if (lower_node->index != other.lower_node->index) {
+                return lower_node->index < other.lower_node->index;
+            }
+            return lower_node < other.lower_node;
+        }
+        return false;
+    }
     
-    bool operator==(const Branch &other) const;
+    inline bool operator==(const Branch &other) const {
+        return lower_node == other.lower_node && upper_node == other.upper_node;
+    }
     
-    bool operator!=(const Branch &other) const;
+    inline bool operator!=(const Branch &other) const {
+        return lower_node != other.lower_node || upper_node != other.upper_node;
+    }
 };
 
 struct branch_hash {

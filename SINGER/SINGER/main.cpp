@@ -15,6 +15,7 @@ int main(int argc, const char * argv[]) {
     double r = -1, m = -1, Ne = -1;
     int num_iters = 0;
     int spacing = 1;
+    int skip_burnin = 0;
     double start_pos = -1, end_pos = -1;
     string input_filename = "", output_prefix = "";
     string recomb_map_filename = "", mut_map_filename = "";
@@ -208,6 +209,18 @@ int main(int argc, const char * argv[]) {
                 exit(1);
             }
         }
+        else if (arg == "-skip_burnin") {
+            if (i + 1 >= argc || argv[i+1][0] == '-') {
+                cerr << "Error: -skip_burnin flag cannot be empty. " << endl;
+                exit(1);
+            }
+            try {
+                skip_burnin = stoi(argv[++i]);
+            } catch (const invalid_argument&) {
+                cerr << "Error: -skip_burnin flag expects a number. " << endl;
+                exit(1);
+            }
+        }
         else if (arg == "-seed") {
             if (i + 1 >= argc || argv[i+1][0] == '-') {
                 cerr << "Error: -seed flag cannot be empty. " << endl;
@@ -288,6 +301,7 @@ int main(int argc, const char * argv[]) {
     sampler.set_output_file_prefix(output_prefix);
     sampler.fast_mode = fast;
     sampler.random_seed = seed;
+    sampler.skip_burnin = skip_burnin;
     sampler.start = start_pos;
     sampler.end = end_pos;
     if (resume) {

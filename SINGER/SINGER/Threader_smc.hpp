@@ -35,6 +35,8 @@ public:
     
     ~Threader_smc();
     
+    void reset();
+    
     void thread(ARG &a, Node_ptr n);
     
     void internal_rethread(ARG &a, tuple<double, Branch, double> cut_point);

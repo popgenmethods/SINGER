@@ -616,15 +616,16 @@ void Sampler::fast_terminal_sample(int num_iters) {
 */
 
 void Sampler::internal_sample(int num_iters, int spacing) {
+    Threader_smc threader(bsp_c, tsp_q);
+    threader.pe->penalty = penalty;
+    threader.pe->ancestral_prob = polar;
     while (sample_index < num_iters) {
         cout << get_time() << " Iteration: " << to_string(sample_index) << endl;
         double updated_length = 0;
         cout << "Random seed: " << random_seed << endl;
         random_engine.seed(random_seed);
         while (updated_length < spacing*arg.sequence_length) {
-            Threader_smc threader = Threader_smc(bsp_c, tsp_q);
-            threader.pe->penalty = penalty;
-            threader.pe->ancestral_prob = polar;
+            threader.reset();
             tuple<double, Branch, double> cut_point = arg.sample_internal_cut();
             threader.internal_rethread(arg, cut_point);
             updated_length += arg.coordinates[threader.end_index] - arg.coordinates[threader.start_index];
@@ -633,17 +634,21 @@ void Sampler::internal_sample(int num_iters, int spacing) {
         // normalize();
         rescale();
         random_seed = random_engine();
-        write_sample();
-        arg.check_incompatibility();
-        cout << "Start: " << arg.start << " , End: " << arg.end << endl;
-        string node_file = output_prefix + "_nodes_" + to_string(sample_index) + ".txt";
-        string branch_file= output_prefix + "_branches_" + to_string(sample_index) + ".txt";
-        string recomb_file = output_prefix + "_recombs_" + to_string(sample_index) + ".txt";
-        string mut_file = output_prefix + "_muts_" + to_string(sample_index) + ".txt";
-        sample_index += 1;
-        arg.write(node_file, branch_file, recomb_file, mut_file);
-        cout << "Number of trees: " << arg.recombinations.size() << endl;
-        cout << "Number of flippings: " << arg.count_flipping() << endl;
+        if (sample_index >= skip_burnin) {
+            write_sample();
+            arg.check_incompatibility();
+            cout << "Start: " << arg.start << " , End: " << arg.end << endl;
+            string node_file = output_prefix + "_nodes_" + to_string(sample_index) + ".txt";
+            string branch_file= output_prefix + "_branches_" + to_string(sample_index) + ".txt";
+            string recomb_file = output_prefix + "_recombs_" + to_string(sample_index) + ".txt";
+            string mut_file = output_prefix + "_muts_" + to_string(sample_index) + ".txt";
+            sample_index += 1;
+            arg.write(node_file, branch_file, recomb_file, mut_file);
+            cout << "Number of trees: " << arg.recombinations.size() << endl;
+            cout << "Number of flippings: " << arg.count_flipping() << endl;
+        } else {
+            sample_index += 1;
+        }
     }
 }
 

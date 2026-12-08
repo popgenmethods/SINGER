@@ -35,7 +35,7 @@ public:
     
     Interval();
     
-    Interval(Branch b, double tl, double tu, int init_pos);
+    Interval(const Branch &b, double tl, double tu, int init_pos);
     
     void assign_weight(double w);
     
@@ -52,7 +52,7 @@ public:
     bool operator!=(const Interval &other) const;
 };
 
-shared_ptr<Interval> create_interval(Branch b, double tl, double tu, int init_pos);
+shared_ptr<Interval> create_interval(const Branch &b, double tl, double tu, int init_pos);
 
 struct compare_interval {
     
@@ -93,7 +93,7 @@ public:
     
     Interval_info();
     
-    Interval_info(Branch b, double tl, double tu);
+    Interval_info(const Branch &b, double tl, double tu);
     
     bool operator==(const Interval_info& other) const;
 

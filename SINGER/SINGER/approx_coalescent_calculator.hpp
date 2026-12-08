@@ -44,6 +44,8 @@ public:
     
     double find_median(double x, double y);
     
+    pair<double, double> prob_and_median(double x, double y);
+    
 };
 
 #endif /* approx_coalescent_calculator_hpp */

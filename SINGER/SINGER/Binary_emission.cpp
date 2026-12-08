@@ -11,7 +11,7 @@ Binary_emission::Binary_emission() {}
 
 Binary_emission::~Binary_emission() {}
 
-double Binary_emission::null_emit(Branch &branch, double time, double theta, Node_ptr node) {
+double Binary_emission::null_emit(const Branch &branch, double time, double theta, const Node_ptr &node) {
     double emit_prob = 1;
     double old_prob = 1;
     double ll = time - branch.lower_node->time;
@@ -27,7 +27,7 @@ double Binary_emission::null_emit(Branch &branch, double time, double theta, Nod
     return emit_prob;
 }
 
-double Binary_emission::mut_emit(Branch &branch, double time, double theta, double bin_size, set<double> &mut_set, Node_ptr node) {
+double Binary_emission::mut_emit(const Branch &branch, double time, double theta, double bin_size, const set<double> &mut_set, const Node_ptr &node) {
     double emit_prob = 1;
     double old_prob = 1;
     double ll = time - branch.lower_node->time;
@@ -41,7 +41,7 @@ double Binary_emission::mut_emit(Branch &branch, double time, double theta, doub
     return emit_prob;
 }
 
-double Binary_emission::emit(Branch &branch, double time, double theta, double bin_size, vector<double> &emissions, Node_ptr node) {
+double Binary_emission::emit(const Branch &branch, double time, double theta, double bin_size, const vector<double> &emissions, const Node_ptr &node) {
     double emit_prob = 1;
     double old_prob = 1;
     double ll = time - branch.lower_node->time;
@@ -68,11 +68,18 @@ double Binary_emission::calculate_prob(double theta, double bin_size, int s) {
     if (isinf(theta)) {
         return 1.0;
     }
+    double e = exp(-theta);
+    if (s == 0) {
+        return e;
+    }
     double unit_theta = theta/bin_size;
-    return exp(-theta)*pow(unit_theta, s);
+    if (s == 1) {
+        return e*unit_theta;
+    }
+    return e*pow(unit_theta, s);
 }
 
-void Binary_emission::get_diff(set<double> &mut_set, Branch branch, Node_ptr node) {
+void Binary_emission::get_diff(const set<double> &mut_set, const Branch &branch, const Node_ptr &node) {
     double sl = 0;
     double su = 0;
     double s0 = 0;

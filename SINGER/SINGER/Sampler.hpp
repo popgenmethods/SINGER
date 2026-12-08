@@ -44,6 +44,7 @@ public:
     double penalty = 0.01;
     double polar = 0.99;
     int sample_index = 0;
+    int skip_burnin = 0;
     set<Node_ptr, compare_node> sample_nodes = {};
     vector<Node_ptr> ordered_sample_nodes = {};
     unordered_map<double, set<Node_ptr>> carriers = {};
